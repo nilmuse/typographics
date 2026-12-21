@@ -1,9 +1,9 @@
 {
   "name": "typographics",
-  "version": "5.3.1",
-  "description": "typographics provides flexible and adaptive styles for typography on web pages. This package allows you to automate the resizing of fonts based on screen width, ensuring good readability on any device.",
+  "version": "5.3.2",
+  "description": "Fluid CSS typography with responsive type scales and configurable CSS custom properties.",
   "type": "module",
-  "author": "Maxim <m@nilmuse.com>",
+  "author": "Max Gordeev <m@nilmuse.com>",
   "license": "MIT",
   "repository": {
     "type": "git",
@@ -64,25 +64,12 @@
   },
   "keywords": [
     "typography",
-    "responsive",
-    "adaptive",
-    "font",
-    "size",
-    "scaling",
-    "variables",
-    "sass",
-    "scss",
+    "fluid-typography",
+    "fluid typography",
+    "responsive-typography",
+    "type-scale",
+    "font-scaling",
     "css",
-    "viewport",
-    "clamp",
-    "dynamic",
-    "balance",
-    "smoothing",
-    "rendering",
-    "optimization",
-    "design",
-    "modern",
-    "utilities",
-    "accessibility"
+    "css-variables"
   ]
 }
