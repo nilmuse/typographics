@@ -1,6 +1,6 @@
 {
   "name": "typographics",
-  "version": "5.3.3",
+  "version": "5.4.0",
   "description": "Fluid CSS typography with responsive type scales and configurable CSS custom properties.",
   "type": "module",
   "author": "Max Efremov <m@nilmuse.com>",
