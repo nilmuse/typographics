@@ -162,6 +162,39 @@ Available keys:
 - `headline-large`, `headline-medium`, `headline-small`
 - `title-large`, `title-medium`, `title-small`
 
+### Heading wrapping
+
+These variables apply to `h1`–`h6` and every `.display-*`, `.headline-*`, and `.title-*` size.
+Set them on `:root`, a container, or an individual heading; nested containers and headings inherit them.
+
+| Variable | Default | Description |
+| --- | --- | --- |
+| `--t-heading-text-wrap` | `balance` | Line wrapping and balancing, such as `wrap`, `balance`, or `nowrap`. |
+| `--t-heading-hyphens` | `inherit` | Hyphenation: `none`, `manual` (use `&shy;` in HTML), or `auto`. |
+| `--t-heading-overflow-wrap` | `inherit` | Emergency word breaking: `normal`, `anywhere`, or `break-word`. |
+| `--t-heading-word-break` | `inherit` | Word breaking rules, such as `normal`, `keep-all`, or `break-all`. |
+| `--t-heading-hyphenate-limit-chars` | `inherit` | Minimum character counts for automatic hyphenation: word length, before the hyphen, and after it, for example `8 3 3`. |
+
+The `inherit` defaults use the parent's settings for the corresponding CSS properties.
+
+For example, allow emergency breaks and automatic hyphenation inside `.article`:
+
+```css
+.article {
+  --t-heading-overflow-wrap: anywhere;
+  --t-heading-hyphens: auto;
+  --t-heading-hyphenate-limit-chars: 8 3 3;
+}
+```
+
+Use ordinary CSS outside layers, or the later `components` / `utilities` layers, for direct overrides.
+The heading declarations can override native property rules in earlier layers.
+
+Automatic hyphenation requires the correct `lang` attribute and an available language dictionary.
+Results vary by browser and language. Browsers without
+[`hyphenate-limit-chars`](https://developer.mozilla.org/en-US/docs/Web/CSS/Reference/Properties/hyphenate-limit-chars)
+support ignore the limit.
+
 ### Spacing
 
 The `lh` unit is relative to the element's computed line-height. Heading spacing has two optional custom properties:

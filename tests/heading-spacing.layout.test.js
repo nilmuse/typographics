@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { after, before, test } from 'node:test';
-import { chromium } from 'playwright';
+import { chromium, firefox, webkit } from 'playwright';
 
 const css = readFileSync(new URL('../dist/index.css', import.meta.url), 'utf8');
 const headingTags = ['h1', 'h2', 'h3', 'h4', 'h5', 'h6'];
@@ -16,12 +16,14 @@ const bodies = [
   ...['large', 'medium', 'small'].map(size => ({ tag: 'div', className: `body-${size}` })),
 ];
 const viewports = [600, 1024, 1440];
+const browserName = process.env.PLAYWRIGHT_BROWSER || 'chromium';
+const wrappingProperties = ['text-wrap', 'hyphens', 'overflow-wrap', 'word-break', 'hyphenate-limit-chars'];
 let browser;
 let page;
 
 before(async () => {
-  browser = await chromium.launch({
-    executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH || undefined,
+  browser = await ({ chromium, firefox, webkit })[browserName].launch({
+    executablePath: process.env[`PLAYWRIGHT_${browserName.toUpperCase()}_EXECUTABLE_PATH`] || undefined,
   });
   page = await browser.newPage();
 });
@@ -53,7 +55,7 @@ async function render(markup, { width = 1024, extraCss = '' } = {}) {
     ${extraCss}
     </style></head><body>${markup}</body></html>`);
   await page.evaluate(() => document.fonts.ready);
-  return page.evaluate(() => [...document.querySelectorAll('[data-fixture]')].map(parent => ({
+  return page.evaluate(wrappingProperties => [...document.querySelectorAll('[data-fixture]')].map(parent => ({
     id: parent.dataset.fixture,
     gap: Number(parent.dataset.gap),
     children: [...parent.querySelectorAll(':scope > [data-child]')].map(element => {
@@ -67,9 +69,10 @@ async function render(markup, { width = 1024, extraCss = '' } = {}) {
         lineHeight: parseFloat(style.lineHeight),
         start: parseFloat(style.marginBlockStart),
         end: parseFloat(style.marginBlockEnd),
+        wrapping: Object.fromEntries(wrappingProperties.map(property => [property, style.getPropertyValue(property)])),
       };
     }),
-  })));
+  })), wrappingProperties);
 }
 
 // Browsers round used lengths to subpixels; compare layout, not CSS serialization.
@@ -90,6 +93,151 @@ function assertHeadingChain(row) {
       `${row.id}: actual gap after heading ${index}`);
   }
 }
+
+function wrapTokens(values) {
+  return wrappingProperties.map((property, index) => `--t-heading-${property}:${values[index]}`).join(';');
+}
+
+async function assertWrapping(actual, values, message) {
+  const expected = await page.evaluate(({ properties, values }) => {
+    const probe = document.createElement('div');
+    document.body.append(probe);
+    properties.forEach((property, index) => probe.style.setProperty(property, values[index]));
+    const style = getComputedStyle(probe);
+    const result = Object.fromEntries(properties.map(property => [property, style.getPropertyValue(property)]));
+    probe.remove();
+    return result;
+  }, { properties: wrappingProperties, values });
+  assert.deepEqual(actual, expected, message);
+}
+
+test('default wrapping preserves inherited native settings and the fluid heading scale', async () => {
+  const factors = [5.7, 3.2, 2.8, 2.4, 2, 1.8, 5.7, 4.5, 3.6, 3.2, 2.8, 2.4, 2.2, 2, 1.8];
+  for (const width of [320, ...viewports, 1920]) {
+    const rows = await render(headings.map((descriptor, index) =>
+      fixture(`${index}`, [heading(descriptor), node('p')])).join(''), { width });
+    for (const [index, row] of rows.entries()) {
+      await assertWrapping(row.children[0].wrapping, ['balance', 'manual', 'normal', 'normal', 'auto'], row.id);
+      const base = 16 * (1 + 0.25 * Math.min(1, Math.max(0, (width - 600) / 840)));
+      near(row.children[0].fontSize, base * factors[index], `${width}px heading ${index}: fluid size`);
+      near(row.children[0].lineHeight, row.children[0].fontSize * 1.3, `${row.id}: heading line height`);
+      assertHeadingChain(row);
+    }
+  }
+  const inherited = ['balance', 'none', 'anywhere', 'keep-all', '9 4 4'];
+  const rows = await render(headings.map(descriptor => fixture(descriptor.className || descriptor.tag,
+    [heading(descriptor, '<em>Inherited settings</em>'), node('p')], {
+      style: wrappingProperties.slice(1).map((property, index) => `${property}:${inherited[index + 1]}`).join(';'),
+    })).join(''));
+  for (const row of rows) await assertWrapping(row.children[0].wrapping, inherited, row.id);
+  const inline = await page.locator('em').evaluateAll(elements => elements.map(element => {
+    const child = getComputedStyle(element);
+    const parent = getComputedStyle(element.parentElement);
+    return ['hyphens', 'overflow-wrap', 'word-break', 'hyphenate-limit-chars']
+      .every(property => child.getPropertyValue(property) === parent.getPropertyValue(property));
+  }));
+  assert.ok(inline.every(Boolean), 'inline content inherits native heading settings');
+});
+
+test('wrapping tokens inherit through root and nested containers with per-heading overrides', async () => {
+  const root = ['wrap', 'auto', 'anywhere', 'keep-all', '8 3 3'];
+  const container = ['nowrap', 'none', 'normal', 'break-all', '10 4 4'];
+  const element = ['balance', 'manual', 'break-word', 'normal', '12 5 5'];
+  const markup = headings.map(descriptor => [
+    fixture('root', [heading(descriptor), node('p')]),
+    `<div style="${wrapTokens(container)}"><div>${fixture('container', [heading(descriptor), node('p')])}
+      ${fixture('element', [heading(descriptor, 'Heading', `style="${wrapTokens(element)}"`), node('p')])}</div></div>`,
+  ].join('')).join('');
+  const rows = await render(markup, { extraCss: `:root { ${wrapTokens(root)} }` });
+  for (const row of rows) {
+    await assertWrapping(row.children[0].wrapping, { root, container, element }[row.id], row.id);
+    near(row.children[0].lineHeight, row.children[0].fontSize * 1.3, `${row.id}: line height`);
+    assertHeadingChain(row);
+  }
+});
+
+test('native overrides in unlayered CSS and later layers take precedence over wrapping tokens', async () => {
+  const values = ['wrap', 'none', 'normal', 'normal', 'auto'];
+  const declarations = wrappingProperties.map((property, index) => `${property}:${values[index]}`).join(';');
+  for (const layer of [null, 'components', 'utilities']) {
+    const rule = `[data-child] { ${declarations} }`;
+    const rows = await render(headings.map(descriptor => fixture(descriptor.className || descriptor.tag,
+      [heading(descriptor)], { style: wrapTokens(['balance', 'auto', 'anywhere', 'break-all', '8 3 3']) })).join(''),
+    { extraCss: layer ? `@layer ${layer} { ${rule} }` : rule });
+    for (const row of rows) await assertWrapping(row.children[0].wrapping, values, `${layer}: ${row.id}`);
+  }
+});
+
+test('heading wrapping tokens leave body text, lists, tables and code unchanged', async () => {
+  const markup = '<p>Body</p><p class="body-small">Small body</p><ul class="list-medium"><li>List</li></ul>' +
+    '<table class="table-text"><tr><td>Cell</td></tr></table><pre><code>Block</code></pre><code>Inline</code>';
+  const snapshot = () => page.evaluate(properties => [...document.querySelectorAll('body *')].map(element => {
+    const style = getComputedStyle(element);
+    return properties.map(property => style.getPropertyValue(property));
+  }), [...wrappingProperties, 'font-size', 'line-height', 'margin-block-start', 'margin-block-end']);
+  await render(markup);
+  const baseline = await snapshot();
+  await render(markup, { extraCss: `:root { ${wrapTokens(['nowrap', 'auto', 'anywhere', 'break-all', '8 3 3'])} }` });
+  assert.deepEqual(await snapshot(), baseline);
+});
+
+test('manual soft hyphens and emergency word breaks work for every heading style', async () => {
+  const modes = [
+    { id: 'none', text: 'abcd&shy;efgh&shy;ijkl', values: ['wrap', 'none', 'normal', 'normal', 'auto'], wraps: false },
+    { id: 'manual', text: 'abcd&shy;efgh&shy;ijkl', values: ['wrap', 'manual', 'normal', 'normal', 'auto'], wraps: true },
+    { id: 'normal', text: 'abcdefghijkl', values: ['wrap', 'none', 'normal', 'normal', 'auto'], wraps: false },
+    { id: 'anywhere', text: 'abcdefghijkl', values: ['wrap', 'none', 'anywhere', 'normal', 'auto'], wraps: true },
+    { id: 'break-word', text: 'abcdefghijkl', values: ['wrap', 'none', 'break-word', 'normal', 'auto'], wraps: true },
+    { id: 'break-all', text: 'abcdefghijkl', values: ['wrap', 'none', 'normal', 'break-all', 'auto'], wraps: true },
+    { id: 'nowrap', text: 'abcdefghijkl', values: ['nowrap', 'none', 'anywhere', 'normal', 'auto'], wraps: false },
+  ];
+  const rows = await render(modes.flatMap(mode => headings.map(descriptor => fixture(mode.id,
+    [heading(descriptor, mode.text), node('p')], { style: wrapTokens(mode.values) }))).join(''), {
+    width: 320,
+    extraCss: '[data-fixture] > :first-child { font-family:monospace; font-size:20px; line-height:26px; width:80px; }',
+  });
+  for (const [index, row] of rows.entries()) {
+    const expected = modes.find(mode => mode.id === row.id).wraps;
+    const descriptor = headings[index % headings.length];
+    assert.equal(row.children[0].height > 26 + 0.08, expected,
+      `${row.id} ${descriptor.className || descriptor.tag}: wraps (height ${row.children[0].height})`);
+    assertHeadingChain(row);
+  }
+});
+
+test('automatic hyphenation matches native CSS without assuming a language dictionary', async t => {
+  const values = ['wrap', 'auto', 'normal', 'normal', '5 2 2'];
+  const word = 'antidisestablishmentarianism';
+  const nativeStyle = wrappingProperties.map((property, index) => `${property}:${values[index]}`).join(';');
+  const rows = await render(fixture('native', [node('div', 'auto-probe', word, `lang="en" style="${nativeStyle}"`)]) +
+    headings.map(descriptor => fixture(descriptor.className || descriptor.tag,
+      [heading(descriptor, word, 'lang="en"')], { style: wrapTokens(values) })).join(''), {
+    extraCss: '[data-fixture] > :first-child { font-family:monospace; font-size:20px; line-height:26px; width:100px; }',
+  });
+  const native = rows[0].children[0];
+  for (const row of rows.slice(1)) {
+    assert.deepEqual(row.children[0].wrapping, native.wrapping, `${row.id}: same native settings`);
+    near(row.children[0].height, native.height, `${row.id}: same native automatic breaks`);
+  }
+  const hasDictionary = native.height > native.lineHeight + 0.08;
+  await t.test('an available English dictionary produces automatic breaks', {
+    skip: !hasDictionary && 'native CSS did not hyphenate: no usable English dictionary demonstrated',
+  }, async () => {
+    assert.ok(rows.every(row => row.children[0].height > row.children[0].lineHeight + 0.08));
+    if (await page.evaluate(() => CSS.supports('hyphenate-limit-chars', '100 50 50'))) {
+      await page.evaluate(() => {
+        document.querySelector('.auto-probe').style.setProperty('hyphenate-limit-chars', '100 50 50');
+        document.querySelectorAll('[data-fixture]').forEach(element =>
+          element.style.setProperty('--t-heading-hyphenate-limit-chars', '100 50 50'));
+      });
+      const heights = await page.locator('[data-fixture] > :first-child').evaluateAll(elements =>
+        elements.map(element => element.getBoundingClientRect().height));
+      for (const height of heights) near(height, 26, 'automatic hyphenation respects character limits');
+    } else {
+      t.diagnostic('hyphenate-limit-chars is unsupported; native automatic hyphenation remains available');
+    }
+  });
+});
 
 test('all semantic heading pairs, utility pairs and mixed headings have one outgoing margin', async () => {
   const fixtures = [];
